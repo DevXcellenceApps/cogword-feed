@@ -4,6 +4,7 @@
 // result stays in this browser's localStorage.
 
 import { ALPHABET, Lock, State, mod26 } from './engine.js';
+import { audio, gild, grandUnlock, words } from './feel.js';
 
 /** The App Store link for the badge and the "Stuck?" chip: the campaign link (ct=weblock), so installs from the web lock show in App Store Connect. */
 const APP_STORE_URL = 'https://apps.apple.com/app/apple-store/id6818298736?pt=129015800&ct=weblock&mt=8';
@@ -24,22 +25,19 @@ let lock, state, week, selected = null, history = [], elapsedBefore = 0, running
 let tick = null;
 const wheels = [];
 
-// MARK: Sound (off by default; the app's effects)
+// MARK: Sound (the app's effects, on unless switched off; audio starts with the first tap)
 
 const sound = {
-  on: storage.get('cogword.weblock.sound') === true,
-  cache: {},
+  on: storage.get('cogword.weblock.sound') !== false,
   play(name, rate = 1) {
-    if (!this.on) return;
-    const a = (this.cache[name] ||= new Audio(`sounds/${name}.m4a`)).cloneNode();
-    a.playbackRate = rate;
-    a.volume = name === 'notch' || name === 'cascade' ? 0.6 : 0.9;
-    a.play().catch(() => {});
+    audio.play(name, { rate, volume: name === 'notch' || name === 'cascade' ? 0.6 : 0.9 });
   },
 };
+audio.arm();
 
 function setSound(on) {
   sound.on = on;
+  audio.on = on;
   storage.set('cogword.weblock.sound', on);
   $('sound').setAttribute('aria-pressed', String(on));
   $('sound').setAttribute('aria-label', on ? 'Sound effects on' : 'Sound effects off');
@@ -58,6 +56,8 @@ async function start() {
   $('store-badge').href = APP_STORE_URL;
   if (window.self !== window.top) $('own-window').hidden = false;
   setSound(sound.on);
+  // The speaker works on every visit, a solved lock's too; the choice is remembered.
+  $('sound').addEventListener('click', () => { setSound(!sound.on); sound.play('tap'); });
   buildBoard();
 
   const saved = storage.get(key('result'));
@@ -135,7 +135,6 @@ function buildBoard() {
     cols.append(holder);
   }
   grid.append(cols);
-  drawDial();
   fitBoard();
 }
 
@@ -159,17 +158,6 @@ function connector(from, to, sign) {
   const rotation = horizontal ? (tc > fc ? 0 : 180) : (tr > fr ? 90 : 270);
   box.innerHTML = `<svg width="14" height="14" viewBox="0 0 14 14" style="transform: rotate(${rotation}deg)" aria-hidden="true"><path d="M5.5 4L9 7L5.5 10" fill="none" stroke="#1B130D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   return box;
-}
-
-/** The vault dial's ticks (board 11): 36, every 30° a long one. */
-function drawDial() {
-  const svg = $('dial').querySelector('svg');
-  let s = '';
-  for (let k = 0; k < 36; k++) {
-    const major = k % 3 === 0;
-    s += `<path d="M50 6 L50 ${major ? 14 : 11}" stroke="#5A4026" stroke-width="${major ? 2.4 : 1.4}" transform="rotate(${k * 10} 50 50)"/>`;
-  }
-  svg.innerHTML = s + '<circle cx="50" cy="50" r="22" fill="none" stroke="#5A4026" stroke-width="1.6"/><circle cx="50" cy="50" r="6" fill="#5A4026"/>';
 }
 
 /** The board takes the room left in the column (like PuzzleBoard(scale:)), never more than 1:1. */
@@ -256,23 +244,26 @@ function select(i) {
 function turn(direction) {
   if (solved || selected === null) return;
   const before = state.snapshot();
-  const rowsBefore = state.litRows.length, colsBefore = state.litColumns.length;
+  const rowsBefore = state.litRows.slice(), colsBefore = state.litColumns.slice();
   const result = state.turn(selected, direction);
   if (!result) return;
+  audio.preload(['notch', 'cascade', 'wordBroke', `wordLit${Math.min(10, state.litRows.length + state.litColumns.length + 1)}`, 'grandUnlock']);
   history.push(before);
   if (runningSince === null) runningSince = Date.now();
   sound.play('notch');
   const depth = Math.max(...result.cascade.map((s) => s.depth));
   for (let d = 1; d <= depth; d++) setTimeout(() => sound.play('cascade', 1 + 0.06 * (d - 1)), d * 70);
   render();
-  const locked = [...result.lockedRows.map((r) => `Row ${r + 1}`), ...result.lockedColumns.map((c) => `Column ${c + 1}`)];
-  if (locked.length && !result.solvedBoard) {
-    sound.play('lock');
-    $('announce').textContent = `${locked.join(' and ')} lit. ${state.litRows.length + state.litColumns.length} of 10 lamps.`;
-  } else if (state.litRows.length + state.litColumns.length < rowsBefore + colsBefore) {
-    $('announce').textContent = `${state.litRows.length + state.litColumns.length} of 10 lamps lit.`;
-  }
-  if (result.solvedBoard) return finish();
+  // The words this turn lit and broke (board 33), landing after the cascade.
+  const lit = [...state.litRows.filter((r) => !rowsBefore.includes(r)).map((r) => ['r', r]),
+    ...state.litColumns.filter((c) => !colsBefore.includes(c)).map((c) => ['c', c])];
+  const broken = [...rowsBefore.filter((r) => !state.litRows.includes(r)).map((r) => ['r', r]),
+    ...colsBefore.filter((c) => !state.litColumns.includes(c)).map((c) => ['c', c])];
+  const lamps = state.litRows.length + state.litColumns.length;
+  if (lit.length) $('announce').textContent = `${lit.map(([k, n]) => `${k === 'r' ? 'Row' : 'Column'} ${n + 1}`).join(' and ')} lit. ${lamps} of 10 lamps.`;
+  else if (broken.length) $('announce').textContent = `${lamps} of 10 lamps lit.`;
+  if (result.solvedBoard) return finish(lit);
+  setTimeout(() => words({ plate: $('plate'), wheels, n: lock.size, lit, broken, lamps }), depth * 70);
   save();
   maybeStuck();
 }
@@ -316,7 +307,6 @@ function wire() {
   $('forward').addEventListener('click', () => turn(1));
   $('undo').addEventListener('click', undo);
   $('reset').addEventListener('click', reset);
-  $('sound').addEventListener('click', () => { setSound(!sound.on); sound.play('tap'); });
   // Keyboard: arrows pick (from the top left), Q turns back, E forward, Z undoes.
   document.addEventListener('keydown', (e) => {
     if (solved || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -341,7 +331,7 @@ function wire() {
 
 // MARK: Opening (board 11, simplified)
 
-function finish() {
+function finish(lastLines = []) {
   solved = true;
   clearInterval(tick);
   const seconds = Math.floor(elapsed());
@@ -353,22 +343,15 @@ function finish() {
   storage.set(key('result'), result);
   storage.set(key('progress'), null);
   $('announce').textContent = `Unlocked in ${result.moves} moves. Par ${lock.par}. ${result.stars} of 3 stars.`;
-  if (reduceMotion.matches) return showSolved(result, true);
-  const vault = $('vault');
-  // The lamp chase, then the dial, bolts, door, light and flash (CSS keyframes), then the result.
-  document.querySelectorAll('.lamp').forEach((lamp, k) => setTimeout(() => sound.play('lampTick'), k * 45));
-  vault.classList.add('unlocking');
-  [1100, 1180, 1260, 1340].forEach((t) => setTimeout(() => sound.play('bolt'), t));
-  setTimeout(() => sound.play('doorRelease'), 1750);
-  setTimeout(() => sound.play('vaultChime'), 2050);
-  setTimeout(() => showSolved(result, true), 3000);
+  // Board 36's grand unlock on the board, then the result ("Get the app", as before).
+  grandUnlock({ vault: $('vault'), plate: $('plate'), wheels, n: lock.size, lastLines, stars: result.stars,
+    letters: Array.from({ length: lock.wheelCount }, (_, i) => state.letter(i)), done: () => showSolved(result, true) });
 }
 
 function showSolved(result, justNow) {
   solved = true;
-  const vault = $('vault');
-  vault.classList.remove('unlocking');
-  vault.classList.add('opened');
+  // The board at rest, gilded, its lamps lit.
+  gild({ vault: $('vault'), wheels, n: lock.size, letters: Array.from({ length: lock.wheelCount }, (_, i) => state.letter(i)) });
   $('app').classList.add('solved');
   $('app').setAttribute('aria-busy', 'false');
   $('moves').textContent = result.moves;

@@ -23,8 +23,9 @@
       <span class="eyebrow">FREE WEEKLY LOCK</span>
       <span id="lock-number" class="number">No.</span>
     </div>
-    <button id="sound" class="circle" type="button" aria-pressed="false" aria-label="Sound effects off">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#F0CF8E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="sound-on" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/><path class="sound-off" d="M16 9l5 6M21 9l-5 6"/></svg>
+    <button id="sound" class="sound-pill" type="button" aria-pressed="true" aria-label="Sound effects on">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="sound-on" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/><path class="sound-off" d="M16 9l5 6M21 9l-5 6"/></svg>
+      <span class="sound-on">SOUND ON</span><span class="sound-off">SOUND OFF</span>
     </button>
   </header>
 
@@ -43,15 +44,10 @@
 
   <div class="board-fit" id="board-fit">
     <div class="vault" id="vault">
-      <div class="vault-light" id="vault-light" aria-hidden="true"><div class="rays"></div><div class="coin"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="36" fill="none" stroke="#5A4026" stroke-width="16" stroke-dasharray="10 8.8"/><circle cx="50" cy="50" r="13" fill="#5A4026"/></svg></div></div>
       <div class="plate" id="plate">
         <span class="rivet tl"></span><span class="rivet tr"></span><span class="rivet bl"></span><span class="rivet br"></span>
         <div class="grid" id="grid" role="group" aria-label="The lock: 25 wheels"></div>
-        <div class="dial" id="dial" aria-hidden="true"><svg viewBox="0 0 100 100"></svg></div>
-        <span class="bolt bolt-l b1"></span><span class="bolt bolt-r b1"></span>
-        <span class="bolt bolt-l b2"></span><span class="bolt bolt-r b2"></span>
       </div>
-      <div class="flash" id="flash" aria-hidden="true"></div>
     </div>
   </div>
 
