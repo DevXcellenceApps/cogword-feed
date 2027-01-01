@@ -4,10 +4,15 @@
 // result stays in this browser's localStorage.
 
 import { ALPHABET, Lock, State, mod26 } from './engine.js';
+import { isGiftLink, readGift } from './gift.js';
 import { audio, gild, grandUnlock, words } from './feel.js';
 
 /** The App Store link for the badge and the "Stuck?" chip: the campaign link (ct=weblock), so installs from the web lock show in App Store Connect. */
 const APP_STORE_URL = 'https://apps.apple.com/app/apple-store/id6818298736?pt=129015800&ct=weblock&mt=8';
+/** The same, for gift locks, so their installs are counted apart (ct=giftlock). */
+const GIFT_STORE_URL = APP_STORE_URL.replace('ct=weblock', 'ct=giftlock');
+/** "Reveal the note" shows after this many moves. */
+const REVEAL_MOVES = 10;
 /** The address the share text ends with. */
 const SHARE_URL = 'cogword.devxcellence.com/play';
 /** After this long on the clock, or this many moves, the "Stuck?" chip shows (the app's thresholds). */
@@ -21,6 +26,8 @@ const storage = {
   set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode: fine */ } },
 };
 
+/** The gift this page was opened with ({ lock, note, id }), or null for the free weekly lock. */
+let gift = null;
 let lock, state, week, selected = null, history = [], elapsedBefore = 0, runningSince = null, solved = false;
 let tick = null;
 const wheels = [];
@@ -46,16 +53,30 @@ function setSound(on) {
 // MARK: Start
 
 async function start() {
-  const data = await (await fetch('weblock.json', { cache: 'no-cache' })).json();
-  week = data.week;
+  // Another gift opened in this same tab changes only what follows the #.
+  window.addEventListener('hashchange', () => location.reload());
+  setSound(sound.on);
+  let data;
+  if (isGiftLink(location.hash)) {
+    gift = readGift(location.hash);
+    if (!gift) return showBroken();
+    const gifts = await (await fetch('gifts.json', { cache: 'no-cache' })).json();
+    const entry = gifts.locks.find((l) => l.number === gift.lock);
+    if (!entry) return showBroken();
+    data = { lock: entry, accepted: gifts.accepted };
+    dressAsGift();
+  } else {
+    data = await (await fetch('weblock.json', { cache: 'no-cache' })).json();
+    week = data.week;
+  }
   lock = new Lock(data.lock);
   state = new State(lock, new Set(data.accepted));
   $('lock-number').textContent = `No. ${data.lock.number}`;
   $('par').textContent = lock.par;
-  $('stuck').href = APP_STORE_URL;
-  $('store-badge').href = APP_STORE_URL;
+  const store = gift ? GIFT_STORE_URL : APP_STORE_URL;
+  $('stuck').href = store;
+  $('store-badge').href = store;
   if (window.self !== window.top) $('own-window').hidden = false;
-  setSound(sound.on);
   // The speaker works on every visit, a solved lock's too; the choice is remembered.
   $('sound').addEventListener('click', () => { setSound(!sound.on); sound.play('tap'); });
   buildBoard();
@@ -75,10 +96,81 @@ async function start() {
   }
   render(true);
   wire();
+  maybeReveal();
   $('app').setAttribute('aria-busy', 'false');
 }
 
-const key = (what) => `cogword.weblock.${week}.${what}`;
+const key = (what) => (gift ? `cogword.giftlock.${gift.id}.${what}` : `cogword.weblock.${week}.${what}`);
+
+// MARK: Gift locks (docs/remote-feed.md): a friend's private note inside the vault
+
+/** The page's words and the note, always as plain text: the note is whatever the link says. */
+function dressAsGift() {
+  document.title = 'Cogword: a gift for you';
+  $('app').classList.add('gift');
+  $('eyebrow').textContent = 'A GIFT FOR YOU';
+  $('bubble').textContent = 'A friend has left a note in this vault. Turn the wheels until every row and column spells a word, and it’s yours.';
+  document.querySelectorAll('.note-text').forEach((p) => { p.textContent = gift.note; });
+  drawMedals();
+  $('gift-note').hidden = false;
+  // The weekly lock's share text and Monday line don't belong to a gift.
+  $('share').hidden = true;
+  $('next-lock').remove();
+  const badge = document.querySelector('.reveal-badge');
+  badge.href = GIFT_STORE_URL;
+  badge.hidden = !isApple();
+  $('install-ios').querySelector('.cta').textContent = 'Get a new lock every day, free on iPhone';
+  $('install-other').textContent = 'Cogword is on iPhone, with a new lock every day';
+  $('reveal').addEventListener('click', openReveal);
+  $('reveal-close').addEventListener('click', closeReveal);
+  $('reveal-layer').addEventListener('click', (e) => { if (e.target === $('reveal-layer')) closeReveal(); });
+  $('reveal-layer').addEventListener('keydown', (e) => {
+    e.stopPropagation();   // the lock's keys rest while the card is up
+    if (e.key === 'Escape') closeReveal();
+    if (e.key === 'Tab') {
+      const stops = [...$('reveal-layer').querySelectorAll('a:not([hidden]), button')];
+      const next = stops[(stops.indexOf(document.activeElement) + (e.shiftKey ? stops.length - 1 : 1)) % stops.length];
+      e.preventDefault();
+      next.focus();
+    }
+  });
+}
+
+/** Horatio's face from the page's own medallion, in each note. */
+function drawMedals() {
+  const face = document.querySelector('.intro .medal').innerHTML;
+  // Each copy gets its own gradients: one that pointed at the intro's would lose its colours when that's hidden.
+  document.querySelectorAll('.note .medal').forEach((m, i) => {
+    m.innerHTML = face.replace(/id="(h\w+)"/g, `id="$1-${i}"`).replace(/url\(#(h\w+)\)/g, `url(#$1-${i})`);
+  });
+}
+
+function showBroken() {
+  gift = null;
+  drawMedals();
+  document.title = 'Cogword: a gift lock';
+  $('eyebrow').textContent = 'A GIFT LOCK';
+  $('app').classList.add('is-broken');
+  $('gift-broken').hidden = false;
+  $('sound').hidden = true;
+  $('app').setAttribute('aria-busy', 'false');
+}
+
+function maybeReveal() {
+  if (!gift || solved || state.moves < REVEAL_MOVES) return;
+  $('reveal').hidden = false;
+  $('app').classList.add('can-reveal');
+}
+
+function openReveal() {
+  $('reveal-layer').hidden = false;
+  $('reveal-close').focus();
+}
+
+function closeReveal() {
+  $('reveal-layer').hidden = true;
+  $('reveal').focus();
+}
 
 // MARK: The board (board 13)
 
@@ -266,6 +358,7 @@ function turn(direction) {
   setTimeout(() => words({ plate: $('plate'), wheels, n: lock.size, lit, broken, lamps }), depth * 70);
   save();
   maybeStuck();
+  maybeReveal();
 }
 
 function undo() {
@@ -298,7 +391,7 @@ function updateClock() {
 }
 
 function maybeStuck() {
-  if (!$('stuck').hidden) return;
+  if (gift || !$('stuck').hidden) return;   // a gift has "Reveal the note" instead
   if (elapsed() >= STUCK_SECONDS || state.moves >= STUCK_MOVES) $('stuck').hidden = false;
 }
 
@@ -309,7 +402,7 @@ function wire() {
   $('reset').addEventListener('click', reset);
   // Keyboard: arrows pick (from the top left), Q turns back, E forward, Z undoes.
   document.addEventListener('keydown', (e) => {
-    if (solved || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (solved || !$('reveal-layer').hidden || e.metaKey || e.ctrlKey || e.altKey) return;
     const n = lock.size;
     const moves = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] };
     if (moves[e.key]) {
@@ -361,20 +454,26 @@ function showSolved(result, justNow) {
     return `<svg viewBox="0 0 24 24" style="filter:${on ? 'drop-shadow(0 0 8px rgba(255,200,110,.9))' : 'none'}"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z" fill="${on ? '#FFD27A' : 'rgba(255,255,255,.06)'}" stroke="#F0CF8E" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
   }).join('');
   $('verdict').textContent = `Opened in ${result.moves} moves · ${verdict(result.moves, result.par)}`;
-  $('next-lock').hidden = justNow;
-  const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!gift) $('next-lock').hidden = justNow;
+  const apple = isApple();
   $('install-ios').hidden = !apple;
   $('install-other').hidden = apple;
   $('result').hidden = false;
   fitBoard();
   if (!justNow) {
-    $('announce').textContent = `You opened this week's lock in ${result.moves} moves. A new lock arrives Monday.`;
+    $('announce').textContent = gift ? `You opened this gift in ${result.moves} moves.`
+      : `You opened this week's lock in ${result.moves} moves. A new lock arrives Monday.`;
   }
   if (!$('share').dataset.wired) {
     $('share').dataset.wired = '1';
     $('share').addEventListener('click', share);
   }
   window._result = result;
+  if (gift) $('gift-note').scrollIntoView({ block: 'nearest' });   // a short phone scrolls
+}
+
+function isApple() {
+  return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 }
 
 /** "Matched par", "1 under par", "3 over par" (the Unlocked screen's verdict). */
